@@ -16,8 +16,8 @@ const rtcConfig = {
 };
 
 // Backend URL'si - production için değiştirin
-const API_URL = 'http://localhost:3000';
-const SOCKET_URL = 'http://localhost:3000';
+const API_URL = 'https://amicus-final-v1.onrender.com';
+const SOCKET_URL = 'https://amicus-final-v1.onrender.com';
 
 // DOM elementleri
 const loginScreen = document.getElementById('loginScreen');
