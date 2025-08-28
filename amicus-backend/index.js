@@ -1,251 +1,180 @@
+// index.js
 const express = require('express');
 const http = require('http');
-const socketIo = require('socket.io');
+const { Server } = require('socket.io');
 const cors = require('cors');
-const fs = require('fs');
 const path = require('path');
 
 const app = express();
 const server = http.createServer(app);
-const io = socketIo(server, {
-    cors: {
-        origin: "*",
-        methods: ["GET", "POST"]
-    }
+const io = new Server(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET","POST"]
+  }
 });
 
 app.use(cors());
 app.use(express.json());
 
-// Kullanıcı verilerini yönetmek için
-const usersFile = path.join(__dirname, 'users.json');
+// ---------- STATIC SERVE: public klasöründeki frontend dosyalarını sun ----------
+const publicPath = path.join(__dirname, 'public');
+app.use(express.static(publicPath));
 
-// Kullanıcı verilerini okuma
-function readUsers() {
-    try {
-        if (fs.existsSync(usersFile)) {
-            const data = fs.readFileSync(usersFile, 'utf8');
-            return JSON.parse(data);
-        }
-        return [];
-    } catch (error) {
-        console.error('Kullanıcı verileri okunamadı:', error);
-        return [];
-    }
-}
+// Fallback: kök isteğine index.html dön
+app.get('/', (req, res) => {
+  res.sendFile(path.join(publicPath, 'index.html'));
+});
 
-// Kullanıcı verilerini yazma
-function writeUsers(users) {
-    try {
-        fs.writeFileSync(usersFile, JSON.stringify(users, null, 2));
-    } catch (error) {
-        console.error('Kullanıcı verileri yazılamadı:', error);
-    }
-}
+// Sağlık kontrolü
+app.get('/health', (req, res) => res.json({ status: 'ok' }));
 
-// Online kullanıcılar ve eşleşme havuzu
-let onlineUsers = new Map(); // socketId -> userId
-let userSockets = new Map(); // userId -> socketId
-let matchingPool = [];
+// ---------- Basit in-memory kullanıcı / arkadaş / socket yönetimi (demo) ----------
+// Eğer siz zaten DB ve route'larınız varsa, burayı ona göre değiştirin.
+// Kullanıcıları gerçek bir DB ile eşleştirin. Aşağıdakiler yalnızca örnek/demo amaçlıdır.
 
-// Kullanıcı kaydı
+let nextUserId = 1;
+const users = {};             // id -> { id, username, password, socketId }
+const usersByUsername = {};   // username -> id
+const friends = {};           // userId -> [ friendId, ... ]
+
+// register
 app.post('/register', (req, res) => {
-    const { username, password } = req.body;
-    
-    if (!username || !password) {
-        return res.status(400).json({ error: 'Kullanıcı adı ve şifre gereklidir' });
-    }
+  const { username, password } = req.body;
+  if (!username || !password) return res.status(400).json({ error: 'Eksik alan' });
+  if (usersByUsername[username]) return res.status(400).json({ error: 'Kullanıcı zaten var' });
 
-    const users = readUsers();
-    
-    // Kullanıcı adı zaten var mı kontrol et
-    if (users.find(user => user.username === username)) {
-        return res.status(400).json({ error: 'Bu kullanıcı adı zaten kullanılıyor' });
-    }
-
-    // Yeni kullanıcı oluştur
-    const newUser = {
-        id: Date.now().toString(),
-        username,
-        password,
-        friends: [],
-        friendRequests: []
-    };
-
-    users.push(newUser);
-    writeUsers(users);
-
-    res.json({ message: 'Kayıt başarılı', userId: newUser.id });
+  const id = String(nextUserId++);
+  users[id] = { id, username, password, socketId: null };
+  usersByUsername[username] = id;
+  friends[id] = [];
+  return res.json({ userId: id, username });
 });
 
-// Kullanıcı girişi
+// login
 app.post('/login', (req, res) => {
-    const { username, password } = req.body;
-    
-    if (!username || !password) {
-        return res.status(400).json({ error: 'Kullanıcı adı ve şifre gereklidir' });
-    }
-
-    const users = readUsers();
-    const user = users.find(u => u.username === username && u.password === password);
-
-    if (!user) {
-        return res.status(401).json({ error: 'Geçersiz kullanıcı adı veya şifre' });
-    }
-
-    res.json({ message: 'Giriş başarılı', userId: user.id, username: user.username });
+  const { username, password } = req.body;
+  const id = usersByUsername[username];
+  if (!id) return res.status(400).json({ error: 'Kullanıcı bulunamadı' });
+  const user = users[id];
+  if (user.password !== password) return res.status(400).json({ error: 'Şifre yanlış' });
+  return res.json({ userId: id, username: user.username });
 });
 
-// Arkadaş ekleme
+// add-friend
 app.post('/add-friend', (req, res) => {
-    const { userId, friendUsername } = req.body;
-    
-    if (!userId || !friendUsername) {
-        return res.status(400).json({ error: 'Kullanıcı ID ve arkadaş kullanıcı adı gereklidir' });
-    }
-
-    const users = readUsers();
-    const user = users.find(u => u.id === userId);
-    const friend = users.find(u => u.username === friendUsername);
-
-    if (!user) {
-        return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
-    }
-
-    if (!friend) {
-        return res.status(404).json({ error: 'Eklemek istediğiniz kullanıcı bulunamadı' });
-    }
-
-    if (user.id === friend.id) {
-        return res.status(400).json({ error: 'Kendinizi arkadaş olarak ekleyemezsiniz' });
-    }
-
-    // Zaten arkadaş mı kontrol et
-    if (user.friends.includes(friend.id)) {
-        return res.status(400).json({ error: 'Bu kullanıcı zaten arkadaşınız' });
-    }
-
-    // Her iki kullanıcının arkadaş listesine ekle
-    user.friends.push(friend.id);
-    friend.friends.push(user.id);
-
-    writeUsers(users);
-
-    res.json({ message: 'Arkadaş başarıyla eklendi' });
+  const { userId, friendUsername } = req.body;
+  if (!userId || !friendUsername) return res.status(400).json({ error: 'Eksik alan' });
+  const friendId = usersByUsername[friendUsername];
+  if (!friendId) return res.status(404).json({ error: 'Arkadaş bulunamadı' });
+  if (!friends[userId]) friends[userId] = [];
+  if (friends[userId].includes(friendId)) return res.status(400).json({ error: 'Zaten arkadaş' });
+  friends[userId].push(friendId);
+  return res.json({ message: 'Arkadaş eklendi' });
 });
 
-// Arkadaş listesi getirme
-app.get('/friends/:userId', (req, res) => {
-    const { userId } = req.params;
-    
-    const users = readUsers();
-    const user = users.find(u => u.id === userId);
-
-    if (!user) {
-        return res.status(404).json({ error: 'Kullanıcı bulunamadı' });
-    }
-
-    const friends = user.friends.map(friendId => {
-        const friend = users.find(u => u.id === friendId);
-        return {
-            id: friend.id,
-            username: friend.username,
-            online: userSockets.has(friend.id)
-        };
-    });
-
-    res.json({ friends });
+// friends list
+app.get('/friends/:id', (req, res) => {
+  const id = req.params.id;
+  if (!users[id]) return res.status(404).json({ error: 'Kullanıcı yok' });
+  const userFriends = (friends[id] || []).map(fid => {
+    const u = users[fid];
+    return { id: fid, username: u ? u.username : 'Unknown', online: !!(u && u.socketId) };
+  });
+  return res.json({ friends: userFriends });
 });
 
-// Kullanıcının socket ID'sini getirme
-app.get('/get-user-socket-id/:userId', (req, res) => {
-    const { userId } = req.params;
-    const socketId = userSockets.get(userId);
-    
-    if (socketId) {
-        res.json({ socketId });
-    } else {
-        res.status(404).json({ error: 'Kullanıcı çevrimiçi değil' });
-    }
+// get-user-socket-id
+app.get('/get-user-socket-id/:id', (req, res) => {
+  const id = req.params.id;
+  const u = users[id];
+  if (!u) return res.status(404).json({ error: 'Kullanıcı yok' });
+  return res.json({ socketId: u.socketId || null });
 });
 
-// Socket.IO bağlantı yönetimi
+// ---------- Socket.IO: kullanıcı-socket map, basit eşleştirme kuyruğu, çağrı iletimi ----------
+const socketIdToUserId = {};   // socketId -> userId
+const waitingQueue = [];       // basit queue of socketIds waiting for match
+
 io.on('connection', (socket) => {
-    console.log('Yeni bağlantı:', socket.id);
+  console.log('Socket bağlandı:', socket.id);
 
-    // Kullanıcı kimlik doğrulama
-    socket.on('authenticate', (userId) => {
-        onlineUsers.set(socket.id, userId);
-        userSockets.set(userId, socket.id);
-        console.log(`Kullanıcı ${userId} kimlik doğrulandı: ${socket.id}`);
+  // Eğer client query ile userId gönderdi ise eşleştir
+  const queryUserId = socket.handshake.query && socket.handshake.query.userId;
+  if (queryUserId && users[queryUserId]) {
+    users[queryUserId].socketId = socket.id;
+    socketIdToUserId[socket.id] = queryUserId;
+    socket.emit('yourId', socket.id);
+    console.log(`User ${queryUserId} mapped to socket ${socket.id}`);
+  } else {
+    // yine emit edelim, client kendi socket id'sini alır
+    socket.emit('yourId', socket.id);
+  }
+
+  // Alternatif: client 'authenticate' gönderirse mapleyelim
+  socket.on('authenticate', (userId) => {
+    if (users[userId]) {
+      users[userId].socketId = socket.id;
+      socketIdToUserId[socket.id] = userId;
+      console.log(`Authenticate: user ${userId} -> socket ${socket.id}`);
+    }
+  });
+
+  // Basit eşleştirme (findMatch) - kuyruğa sok ve eşleştir
+  socket.on('findMatch', () => {
+    // eğer zaten bekliyorsa ignore
+    if (waitingQueue.includes(socket.id)) return;
+    // rakip varsa eşleştir
+    if (waitingQueue.length > 0) {
+      const partnerSocketId = waitingQueue.shift();
+      // notify both sides
+      io.to(socket.id).emit('matchFound', { partnerId: partnerSocketId });
+      io.to(partnerSocketId).emit('matchFound', { partnerId: socket.id });
+      console.log('Eşleştirildi:', socket.id, '<->', partnerSocketId);
+    } else {
+      waitingQueue.push(socket.id);
+      console.log('Kuyruğa eklendi:', socket.id);
+    }
+  });
+
+  // Çağrı iletimi: client 'callUser' gönderiyor -> hedefe 'receiveCall' olarak ilet
+  socket.on('callUser', (payload) => {
+    // payload.to expected to be socketId of target
+    const to = payload.to || payload.userToCall || payload.friendSocketId;
+    if (!to) return;
+    io.to(to).emit('receiveCall', {
+      from: socket.id,
+      type: payload.type || (payload.signalData && payload.signalData.type) || 'signal',
+      signalData: payload.signalData
     });
+  });
 
-    // Rastgele eşleşme arama
-    socket.on('findMatch', () => {
-        const userId = onlineUsers.get(socket.id);
-        if (!userId) return;
-
-        // Kullanıcı zaten havuzda mı kontrol et
-        if (matchingPool.includes(socket.id)) return;
-
-        matchingPool.push(socket.id);
-        console.log(`Kullanıcı ${userId} eşleşme havuzuna eklendi. Havuz boyutu: ${matchingPool.length}`);
-
-        // Eğer havuzda 2 veya daha fazla kullanıcı varsa eşleştir
-        if (matchingPool.length >= 2) {
-            const user1Socket = matchingPool.shift();
-            const user2Socket = matchingPool.shift();
-
-            // Eşleşme bilgisini gönder
-            socket.to(user1Socket).emit('matchFound', { partnerId: user2Socket });
-            socket.to(user2Socket).emit('matchFound', { partnerId: user1Socket });
-            
-            console.log(`Eşleşme bulundu: ${user1Socket} <-> ${user2Socket}`);
-        }
+  // callFriend: benzer - hedef socket id ilet
+  socket.on('callFriend', (payload) => {
+    const to = payload.friendSocketId || payload.to;
+    if (!to) return;
+    io.to(to).emit('receiveCall', {
+      from: socket.id,
+      type: payload.type || 'offer',
+      signalData: payload.signalData
     });
+  });
 
-    // WebRTC sinyallerini iletme
-    socket.on('callUser', (data) => {
-        const { to, signalData, type } = data;
-        console.log(`${type} sinyali ${socket.id} -> ${to}`);
-        socket.to(to).emit('receiveCall', {
-            from: socket.id,
-            signalData,
-            type
-        });
-    });
-
-    // Özel arama başlatma
-    socket.on('callFriend', (data) => {
-        const { friendSocketId, signalData, type } = data;
-        console.log(`Arkadaş araması ${type} sinyali: ${socket.id} -> ${friendSocketId}`);
-        socket.to(friendSocketId).emit('receiveCall', {
-            from: socket.id,
-            signalData,
-            type
-        });
-    });
-
-    // Bağlantı kopması
-    socket.on('disconnect', () => {
-        const userId = onlineUsers.get(socket.id);
-        console.log('Bağlantı koptu:', socket.id, 'UserId:', userId);
-
-        // Kullanıcıyı eşleşme havuzundan çıkar
-        const poolIndex = matchingPool.indexOf(socket.id);
-        if (poolIndex > -1) {
-            matchingPool.splice(poolIndex, 1);
-        }
-
-        // Kullanıcıyı online listelerden çıkar
-        onlineUsers.delete(socket.id);
-        if (userId) {
-            userSockets.delete(userId);
-        }
-    });
+  // disconnect cleanup
+  socket.on('disconnect', () => {
+    console.log('Socket ayrıldı:', socket.id);
+    // kuyruktan çıkar
+    const idx = waitingQueue.indexOf(socket.id);
+    if (idx !== -1) waitingQueue.splice(idx, 1);
+    // userId mapping temizle
+    const uid = socketIdToUserId[socket.id];
+    if (uid && users[uid]) users[uid].socketId = null;
+    delete socketIdToUserId[socket.id];
+  });
 });
 
+// Start server
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => {
-    console.log(`AMICUS Backend sunucusu ${PORT} portunda çalışıyor`);
+  console.log(`Server dinliyor : http://localhost:${PORT} (PORT=${PORT})`);
 });
