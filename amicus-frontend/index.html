@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AMICUS - Görüntülü Sohbet</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Giriş Ekranı -->
+    <div id="loginScreen" class="screen active">
+        <div class="container">
+            <div class="auth-box">
+                <h1 class="app-title">AMICUS</h1>
+                <p class="app-subtitle">Görüntülü Sohbet Uygulaması</p>
+                
+                <form id="loginForm">
+                    <h2>Giriş Yap</h2>
+                    <div class="input-group">
+                        <input type="text" id="loginUsername" placeholder="Kullanıcı Adı" required>
+                    </div>
+                    <div class="input-group">
+                        <input type="password" id="loginPassword" placeholder="Şifre" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Giriş Yap</button>
+                </form>
+                
+                <div class="auth-switch">
+                    <p>Hesabınız yok mu? <button id="showRegister" class="btn btn-link">Kayıt Ol</button></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Kayıt Ekranı -->
+    <div id="registerScreen" class="screen">
+        <div class="container">
+            <div class="auth-box">
+                <h1 class="app-title">AMICUS</h1>
+                <p class="app-subtitle">Yeni Hesap Oluştur</p>
+                
+                <form id="registerForm">
+                    <h2>Kayıt Ol</h2>
+                    <div class="input-group">
+                        <input type="text" id="registerUsername" placeholder="Kullanıcı Adı" required>
+                    </div>
+                    <div class="input-group">
+                        <input type="password" id="registerPassword" placeholder="Şifre" required>
+                    </div>
+                    <div class="input-group">
+                        <input type="password" id="registerConfirmPassword" placeholder="Şifre Tekrarı" required>
+                    </div>
+                    <button type="submit" class="btn btn-primary">Kayıt Ol</button>
+                </form>
+                
+                <div class="auth-switch">
+                    <p>Zaten hesabınız var mı? <button id="showLogin" class="btn btn-link">Giriş Yap</button></p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Ana Sohbet Ekranı -->
+    <div id="chatScreen" class="screen">
+        <div class="chat-container">
+            <!-- Header -->
+            <div class="chat-header">
+                <h1>AMICUS</h1>
+                <div class="user-info">
+                    <span id="currentUser">Kullanıcı</span>
+                    <button id="logoutBtn" class="btn btn-secondary">Çıkış</button>
+                </div>
+            </div>
+
+            <!-- Video Bölümü -->
+            <div class="video-section">
+                <div class="video-container">
+                    <div class="video-wrapper">
+                        <video id="localVideo" autoplay muted playsinline></video>
+                        <div class="video-label">Sen</div>
+                    </div>
+                    <div class="video-wrapper">
+                        <video id="remoteVideo" autoplay playsinline></video>
+                        <div class="video-label">Karşı Taraf</div>
+                        <div id="waitingMessage" class="waiting-message">
+                            <div class="spinner"></div>
+                            <p>Eşleşme bekleniyor...</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Kontrol Butonları -->
+            <div class="controls-section">
+                <div class="main-controls">
+                    <button id="findMatchBtn" class="btn btn-primary">
+                        <span>🔍</span> Yeni Eşleşme Bul
+                    </button>
+                    <button id="endCallBtn" class="btn btn-danger" disabled>
+                        <span>📞</span> Bağlantıyı Kes
+                    </button>
+                    <button id="toggleVideo" class="btn btn-secondary">
+                        <span>📹</span> Kamerayı Kapat
+                    </button>
+                    <button id="toggleAudio" class="btn btn-secondary">
+                        <span>🎤</span> Sesi Kapat
+                    </button>
+                </div>
+            </div>
+
+            <!-- Arkadaş Yönetimi -->
+            <div class="friends-section">
+                <div class="friends-panel">
+                    <div class="friends-header">
+                        <h3>Arkadaşlarım</h3>
+                        <button id="refreshFriends" class="btn btn-small">🔄</button>
+                    </div>
+                    
+                    <div class="add-friend-form">
+                        <input type="text" id="friendUsername" placeholder="Kullanıcı adı ile arkadaş ekle">
+                        <button id="addFriendBtn" class="btn btn-primary btn-small">Ekle</button>
+                    </div>
+
+                    <div id="friendsList" class="friends-list">
+                        <div class="no-friends">Henüz arkadaşınız yok</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+    <script src="script.js"></script>
+</body>
+</html>
